@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Block Blast Clone</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #1a1a2e;
+            color: #ffffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 500px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        canvas {
+            background-color: #16213e;
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            max-width: 90vw;
+            max-height: 50vh;
+        }
+
+        .piece-container {
+            display: flex;
+            justify-content: space-around;
+            width: 100%;
+            margin-top: 20px;
+            height: 120px;
+        }
+
+        .piece-slot {
+            width: 100px;
+            height: 100px;
+            background-color: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            width: 100%;
+            height: 100%;
+        }
+
+        .score-board {
+            text-align: center;
+            margin-bottom: 10px;
+        }
+
+        #modal {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #0f3460;
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            z-index: 100;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+            width: 80%;
+            max-width: 300px;
+        }
+
+        .btn {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="score-board">
+        <h1 class="text-2xl font-bold">BLOCK BLAST</h1>
+        <div class="flex justify-between w-64 mx-auto mt-2">
+            <span>Skor: <span id="score">0</span></span>
+            <span>Terbaik: <span id="best-score">0</span></span>
+        </div>
+    </div>
+
+    <canvas id="gameBoard"></canvas>
+
+    <div class="piece-container" id="piece-selection">
+        <div class="piece-slot" id="slot-0"></div>
+        <div class="piece-slot" id="slot-1"></div>
+        <div class="piece-slot" id="slot-2"></div>
+    </div>
+</div>
+
+<div id="modal">
+    <h2 class="text-2xl font-bold mb-2">Game Over!</h2>
+    <p>Skor Akhir: <span id="final-score">0</span></p>
+    <button class="btn" onclick="resetGame()">Main Lagi</button>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameBoard');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const bestScoreElement = document.getElementById('best-score');
+    const finalScoreElement = document.getElementById('final-score');
+    const modal = document.getElementById('modal');
+
+    // Konfigurasi Game
+    const GRID_SIZE = 8;
+    const CELL_GAP = 4;
+    let cellSize = 0;
+    let board = [];
+    let score = 0;
+    let bestScore = localStorage.getItem('blockBlastBestScore') || 0;
+    
+    // State Interaksi
+    let pieces = [null, null, null];
+    let draggingPiece = null;
+    let dragIndex = -1;
+    let touchX = 0;
+    let touchY = 0;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    // Warna Balok
+    const COLORS = [
+        '#FF4E50', // Merah
+        '#FC913A', // Oranye
+        '#F9D423', // Kuning
+        '#EDE574', // Kuning Muda
+        '#E1F5C4', // Hijau Pucat
+        '#45B649', // Hijau
+        '#009FFF', // Biru
+        '#706fd3'  // Ungu
+    ];
+
+    // Template Bentuk Balok
+    const PIECE_TEMPLATES = [
+        [[1]], // 1x1
+        [[1, 1]], // 1x2
+        [[1], [1]], // 2x1
+        [[1, 1, 1]], // 1x3
+        [[1], [1], [1]], // 3x1
+        [[1, 1], [1, 1]], // 2x2 Square
+        [[1, 1, 1], [0, 1, 0]], // T shape
+        [[1, 0], [1, 0], [1, 1]], // L shape
+        [[0, 1], [0, 1], [1, 1]], // Reverse L
+        [[1, 1, 1, 1]], // 1x4
+        [[1], [1], [1], [1]]  // 4x1
+    ];
+
+    function init() {
+        bestScoreElement.innerText = bestScore;
+        resizeCanvas();
+        createBoard();
+        generateNewPieces();
+        draw();
+    }
+
+    function resizeCanvas() {
+        const size = Math.min(window.innerWidth * 0.9, 450);
+        canvas.width = size;
+        canvas.height = size;
+        cellSize = (size - (CELL_GAP * (GRID_SIZE + 1))) / GRID_SIZE;
+    }
+
+    function createBoard() {
+        board = Array(GRID_SIZE).fill().map(() => Array(GRID_SIZE).fill(0));
+    }
+
+    function generateNewPieces() {
+        for (let i = 0; i < 3; i++) {
+            const template = PIECE_TEMPLATES[Math.floor(Math.random() * PIECE_TEMPLATES.length)];
+            const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+            pieces[i] = {
+                shape: template,
+                color: color,
+                width: template[0].length,
+                height: template.length
+            };
+            renderPieceInSlot(i);
+        }
+    }
+
+    function renderPieceInSlot(index) {
+        const slot = document.getElementById(`slot-${index}`);
+        slot.innerHTML = '';
+        if (!pieces[index]) return;
+
+        const p = pieces[index];
+        const miniCellSize = 15;
+        const container = document.createElement('div');
+        container.style.display = 'grid';
+        container.style.gridTemplateColumns = `repeat(${p.width}, ${miniCellSize}px)`;
+        container.style.gap = '2px';
+
+        for (let r = 0; r < p.height; r++) {
+            for (let c = 0; c < p.width; c++) {
+                const cell = document.createElement('div');
+                cell.style.width = `${miniCellSize}px`;
+                cell.style.height = `${miniCellSize}px`;
+                cell.style.borderRadius = '2px';
+                if (p.shape[r][c]) {
+                    cell.style.backgroundColor = p.color;
+                }
+                container.appendChild(cell);
+            }
+        }
+        slot.appendChild(container);
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Gambar Grid Dasar
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                const x = CELL_GAP + c * (cellSize + CELL_GAP);
+                const y = CELL_GAP + r * (cellSize + CELL_GAP);
+                
+                ctx.fillStyle = board[r][c] || 'rgba(255,255,255,0.05)';
+                roundRect(ctx, x, y, cellSize, cellSize, 5, true);
+            }
+        }
+
+        // Gambar Preview Balok Saat Di-drag
+        if (draggingPiece) {
+            const gridPos = getGridPosition(touchX - offsetX, touchY - offsetY);
+            const canPlace = canPlacePiece(draggingPiece, gridPos.row, gridPos.col);
+
+            // Preview transparan di papan
+            if (canPlace) {
+                ctx.globalAlpha = 0.4;
+                for (let r = 0; r < draggingPiece.height; r++) {
+                    for (let c = 0; c < draggingPiece.width; c++) {
+                        if (draggingPiece.shape[r][c]) {
+                            const x = CELL_GAP + (gridPos.col + c) * (cellSize + CELL_GAP);
+                            const y = CELL_GAP + (gridPos.row + r) * (cellSize + CELL_GAP);
+                            ctx.fillStyle = draggingPiece.color;
+                            roundRect(ctx, x, y, cellSize, cellSize, 5, true);
+                        }
+                    }
+                }
+                ctx.globalAlpha = 1.0;
+            }
+
+            // Gambar balok yang menempel di jari/mouse
+            const drawX = touchX - offsetX;
+            const drawY = touchY - offsetY;
+            for (let r = 0; r < draggingPiece.height; r++) {
+                for (let c = 0; c < draggingPiece.width; c++) {
+                    if (draggingPiece.shape[r][c]) {
+                        const x = drawX + c * (cellSize + CELL_GAP);
+                        const y = drawY + r * (cellSize + CELL_GAP);
+                        ctx.fillStyle = draggingPiece.color;
+                        roundRect(ctx, x, y, cellSize, cellSize, 5, true);
+                    }
+                }
+            }
+        }
+
+        requestAnimationFrame(draw);
+    }
+
+    // Helper untuk menggambar kotak membulat
+    function roundRect(ctx, x, y, width, height, radius, fill) {
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + width - radius, y);
+        ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+        ctx.lineTo(x + width, y + height - radius);
+        ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+        ctx.lineTo(x + radius, y + height);
+        ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+        if (fill) ctx.fill();
+    }
+
+    function getGridPosition(absX, absY) {
+        const rect = canvas.getBoundingClientRect();
+        const x = absX - rect.left;
+        const y = absY - rect.top;
+        const col = Math.floor(x / (cellSize + CELL_GAP));
+        const row = Math.floor(y / (cellSize + CELL_GAP));
+        return { row, col };
+    }
+
+    function canPlacePiece(piece, row, col) {
+        if (row < 0 || col < 0 || row + piece.height > GRID_SIZE || col + piece.width > GRID_SIZE) return false;
+        
+        for (let r = 0; r < piece.height; r++) {
+            for (let c = 0; c < piece.width; c++) {
+                if (piece.shape[r][c] && board[row + r][col + c]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    function placePiece(piece, row, col) {
+        for (let r = 0; r < piece.height; r++) {
+            for (let c = 0; c < piece.width; c++) {
+                if (piece.shape[r][c]) {
+                    board[row + r][col + c] = piece.color;
+                }
+            }
+        }
+        
+        score += (piece.width * piece.height) * 10;
+        checkLines();
+        
+        pieces[dragIndex] = null;
+        renderPieceInSlot(dragIndex);
+        
+        // Cek jika slot kosong semua
+        if (pieces.every(p => p === null)) {
+            generateNewPieces();
+        }
+
+        checkGameOver();
+        updateScoreDisplay();
+    }
+
+    function checkLines() {
+        let rowsToRemove = [];
+        let colsToRemove = [];
+
+        // Cek Baris
+        for (let r = 0; r < GRID_SIZE; r++) {
+            if (board[r].every(cell => cell !== 0)) rowsToRemove.push(r);
+        }
+
+        // Cek Kolom
+        for (let c = 0; c < GRID_SIZE; c++) {
+            let full = true;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                if (board[r][c] === 0) { full = false; break; }
+            }
+            if (full) colsToRemove.push(c);
+        }
+
+        // Hapus
+        rowsToRemove.forEach(r => {
+            for (let c = 0; c < GRID_SIZE; c++) board[r][c] = 0;
+            score += 100;
+        });
+
+        colsToRemove.forEach(c => {
+            for (let r = 0; r < GRID_SIZE; r++) board[r][c] = 0;
+            score += 100;
+        });
+    }
+
+    function checkGameOver() {
+        const anyPieceCanBePlaced = pieces.some((p, idx) => {
+            if (!p) return false;
+            for (let r = 0; r <= GRID_SIZE - p.height; r++) {
+                for (let c = 0; c <= GRID_SIZE - p.width; c++) {
+                    if (canPlacePiece(p, r, c)) return true;
+                }
+            }
+            return false;
+        });
+
+        // Hanya game over jika masih ada balok tapi tidak ada yang bisa ditaruh
+        const hasPieces = pieces.some(p => p !== null);
+        if (hasPieces && !anyPieceCanBePlaced) {
+            gameOver();
+        }
+    }
+
+    function gameOver() {
+        if (score > bestScore) {
+            bestScore = score;
+            localStorage.setItem('blockBlastBestScore', bestScore);
+            bestScoreElement.innerText = bestScore;
+        }
+        finalScoreElement.innerText = score;
+        modal.style.display = 'block';
+    }
+
+    function resetGame() {
+        score = 0;
+        updateScoreDisplay();
+        createBoard();
+        generateNewPieces();
+        modal.style.display = 'none';
+    }
+
+    function updateScoreDisplay() {
+        scoreElement.innerText = score;
+    }
+
+    // Event Listeners
+    function handleStart(e) {
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        
+        for (let i = 0; i < 3; i++) {
+            const slot = document.getElementById(`slot-${i}`);
+            const rect = slot.getBoundingClientRect();
+            if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom && pieces[i]) {
+                draggingPiece = pieces[i];
+                dragIndex = i;
+                touchX = clientX;
+                touchY = clientY;
+                // Offset agar balok terlihat di atas jari/kursor
+                offsetX = (draggingPiece.width * cellSize) / 2;
+                offsetY = (draggingPiece.height * cellSize) + 20; 
+                slot.style.opacity = '0.3';
+                break;
+            }
+        }
+    }
+
+    function handleMove(e) {
+        if (!draggingPiece) return;
+        touchX = e.touches ? e.touches[0].clientX : e.clientX;
+        touchY = e.touches ? e.touches[0].clientY : e.clientY;
+    }
+
+    function handleEnd() {
+        if (!draggingPiece) return;
+
+        const gridPos = getGridPosition(touchX - offsetX, touchY - offsetY);
+        if (canPlacePiece(draggingPiece, gridPos.row, gridPos.col)) {
+            placePiece(draggingPiece, gridPos.row, gridPos.col);
+        }
+
+        document.getElementById(`slot-${dragIndex}`).style.opacity = '1';
+        draggingPiece = null;
+        dragIndex = -1;
+    }
+
+    window.addEventListener('mousedown', handleStart);
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleEnd);
+    window.addEventListener('touchstart', handleStart, { passive: false });
+    window.addEventListener('touchmove', handleMove, { passive: false });
+    window.addEventListener('touchend', handleEnd);
+    window.addEventListener('resize', resizeCanvas);
+
+    window.onload = init;
+</script>
+</body>
+</html>
